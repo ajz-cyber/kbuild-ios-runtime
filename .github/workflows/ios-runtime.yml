@@ -1,0 +1,289 @@
+# KBuild · plantilla iOS (F1–F4)
+#
+# F1  build      (macOS)  compila Python 3.11 + Kivy + KivyMD con kivy-ios y crea la plantilla
+#                          KBuild.app por separado para iPhone real (iphoneos) y simulador.
+# F2  test-a     (macOS)  instala la plantilla (proyecto A, KivyMD) en el simulador y verifica
+#                          que KivyMD FUNCIONA (botón, campo, diálogo, snackbar, tema) + captura.
+# F3  test-a     (macOS)  inventario real de módulos (qué importa y qué no).
+# F4  inject     (Linux)  mete el proyecto B en la MISMA plantilla sin compilar nada.
+#     test-b     (macOS)  instala B en el simulador y comprueba que es el mismo ejecutable.
+#
+# Nada del SDK de iOS ni de Xcode se empaqueta: solo lo que compila kivy-ios (MIT/PSF/zlib…).
+name: kbuild-ios-runtime
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  KIVY_IOS_VERSION: "2025.5.17"
+  KIVYMD_REF: "19995ff"
+  APP_NAME: "KBuild"
+
+jobs:
+  # ------------------------------------------------------------------------------- F1
+  build:
+    runs-on: macos-15
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Versiones del host
+        run: |
+          mkdir -p out logs work
+          {
+            echo "## macOS"; sw_vers
+            echo "## Xcode"; xcodebuild -version
+            echo "## iOS SDK"; xcrun --sdk iphoneos --show-sdk-version
+            echo "## Simulator SDK"; xcrun --sdk iphonesimulator --show-sdk-version
+            echo "## host"; uname -m; python3 --version
+          } 2>&1 | tee out/versions.txt
+
+      - name: Herramientas (Homebrew + kivy-ios)
+        run: |
+          set -o pipefail
+          brew install autoconf automake libtool pkg-config 2>&1 | tee logs/brew.log
+          python -m pip install "kivy-ios==${KIVY_IOS_VERSION}" cookiecutter 2>&1 | tee logs/pip_host.log
+          { echo "## kivy-ios"; python -m pip show kivy-ios; } | tee -a out/versions.txt
+
+      - name: "F1 · toolchain build (python3 kivy pillow materialyoucolor pyobjus)"
+        working-directory: work
+        run: |
+          set -o pipefail
+          toolchain build python3 kivy pillow materialyoucolor pyobjus 2>&1 | tee ../logs/toolchain_build.log
+
+      - name: "F1 · librerías Python puras (KivyMD y dependencias)"
+        working-directory: work
+        run: |
+          set -o pipefail
+          # CC=/bin/false lo pone kivy-ios: aquí solo entra Python puro. --no-binary evita ruedas de macOS.
+          toolchain pip install --no-deps --no-binary :all: \
+            "kivymd @ git+https://github.com/kivymd/KivyMD.git@${KIVYMD_REF}" \
+            materialshapes==0.3 asynckivy==0.6.4 asyncgui==0.6.3 \
+            requests certifi urllib3 idna charset_normalizer plyer 2>&1 | tee ../logs/toolchain_pip.log
+          SITE=$(find dist -type d -name site-packages | head -1)
+          echo "site-packages: $SITE" | tee ../logs/site_packages.txt
+          ls -1 "$SITE" | tee -a ../logs/site_packages.txt
+          echo "## binarios nativos dentro de site-packages (deben venir de recetas)" | tee -a ../logs/site_packages.txt
+          find "$SITE" \( -name "*.so" -o -name "*.dylib" \) | tee -a ../logs/site_packages.txt
+
+      - name: "F1 · proyecto Xcode (plantilla con lanzador + proyecto A)"
+        working-directory: work
+        run: |
+          set -o pipefail
+          mkdir -p app_src
+          cp ../launcher/main.py app_src/main.py
+          cp -R ../projects/a_kivymd app_src/app
+          toolchain create "$APP_NAME" "$PWD/app_src" 2>&1 | tee ../logs/toolchain_create.log
+          python ../scripts/patch_xcodeproj.py kbuild-ios/kbuild.xcodeproj/project.pbxproj | tee ../logs/patch_xcodeproj.log
+
+      - name: "F1 · xcodebuild iPhone REAL (iphoneos, arm64, sin firmar)"
+        working-directory: work/kbuild-ios
+        run: |
+          set -o pipefail
+          xcodebuild -project kbuild.xcodeproj -target kbuild -configuration Release -sdk iphoneos \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO SYMROOT="$PWD/build-device" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build \
+            2>&1 | tee ../../logs/xcodebuild_device.log
+
+      - name: "F1 · xcodebuild SIMULADOR (iphonesimulator, arm64)"
+        working-directory: work/kbuild-ios
+        run: |
+          set -o pipefail
+          xcodebuild -project kbuild.xcodeproj -target kbuild -configuration Release -sdk iphonesimulator \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO SYMROOT="$PWD/build-sim" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build \
+            2>&1 | tee ../../logs/xcodebuild_sim.log
+
+      - name: "F1 · revisar binarios (plataforma, arquitectura, dependencias)"
+        working-directory: work/kbuild-ios
+        run: |
+          for kind in device sim; do
+            dir=build-$kind/Release-$([ $kind = device ] && echo iphoneos || echo iphonesimulator)
+            app="$dir/kbuild.app"
+            {
+              echo "=================== $kind: $app"
+              du -sh "$app"
+              echo "## Info.plist"; plutil -p "$app/Info.plist"
+              echo "## arquitecturas"; lipo -archs "$app/kbuild"
+              echo "## plataforma (vtool)"; vtool -show-build "$app/kbuild"
+              echo "## enlaces dinámicos (solo deben ser del sistema)"; otool -L "$app/kbuild"
+              echo "## sha256 ejecutable"; shasum -a 256 "$app/kbuild"
+              echo "## YourApp"; find "$app/YourApp" -maxdepth 2 | sort
+            } 2>&1 | tee -a ../../logs/binaries.txt
+          done
+
+      - name: "F1 · empaquetar artefactos + licencias + manifiesto"
+        working-directory: work
+        run: |
+          set -o pipefail
+          OUT=../out
+          ( cd kbuild-ios/build-device/Release-iphoneos && ditto -c -k --keepParent kbuild.app "$OLDPWD/$OUT/kbuild-ios-template-device-unsigned.zip" )
+          ( cd kbuild-ios/build-sim/Release-iphonesimulator && ditto -c -k --keepParent kbuild.app "$OLDPWD/$OUT/kbuild-ios-template-simulator.zip" )
+          # SDK reutilizable (para reenlazar en una Mac si algún día hace falta): sin hostpython (binario de macOS)
+          mkdir -p sdk/recipes sdk/xcode-project
+          rsync -a --exclude hostpython3 --exclude 'state.db' dist/ sdk/dist/
+          KIOS=$(python -c "import kivy_ios,os;print(os.path.dirname(kivy_ios.__file__))")
+          rsync -a "$KIOS/recipes/" sdk/recipes/
+          rsync -a "$KIOS/tools/templates/" sdk/xcode-template/
+          rsync -a --exclude 'build-*' kbuild-ios/ sdk/xcode-project/
+          ( cd sdk && zip -qry "../$OUT/kbuild-ios-sdk.zip" . )
+          # licencias de lo compilado y de lo instalado
+          mkdir -p $OUT/LICENSES
+          find build -maxdepth 5 \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -type f | while read f; do
+            rec=$(echo "$f" | cut -d/ -f2); cp "$f" "$OUT/LICENSES/${rec}--$(basename "$f")" 2>/dev/null || true
+          done
+          SITE=$(find dist -type d -name site-packages | head -1)
+          find "$SITE" -path '*-info/*' \( -iname 'LICENSE*' -o -iname 'COPYING*' \) -type f | while read f; do
+            pkg=$(basename "$(dirname "$f")"); cp "$f" "$OUT/LICENSES/${pkg}--$(basename "$f")" 2>/dev/null || true
+          done
+          cp "$KIOS/../kivy_ios-${KIVY_IOS_VERSION}.dist-info/LICENSE"* "$OUT/LICENSES/kivy-ios--LICENSE" 2>/dev/null || true
+          ls -1 $OUT/LICENSES | tee ../logs/licenses.txt
+          ( cd $OUT && zip -qr LICENSES.zip LICENSES && rm -rf LICENSES_tmp )
+          python ../scripts/manifest.py "$PWD" "$OUT" "$OUT/versions.txt" "$OUT/manifest.json" | tee ../logs/manifest.log
+          ( cd $OUT && shasum -a 256 *.zip manifest.json versions.txt > SHA256SUMS && cat SHA256SUMS )
+
+      - name: Subir artefactos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f1-runtime
+          path: |
+            out/*.zip
+            out/manifest.json
+            out/versions.txt
+            out/SHA256SUMS
+          if-no-files-found: warn
+
+      - name: Subir logs de F1
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f1-logs
+          path: logs/
+
+  # ------------------------------------------------------------------------------- F2 + F3
+  test-a:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: f1-runtime, path: rt }
+      - name: Simulador
+        id: sim
+        run: |
+          set -euo pipefail
+          mkdir -p logs out
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
+          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPhone')]; print(d[-1]['identifier'])")
+          UDID=$(xcrun simctl create kbuild-a "$DT" "$RT")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "runtime=$RT device=$DT udid=$UDID" | tee logs/simulator.txt
+      - name: "F2/F3 · instalar y ejecutar proyecto A (KivyMD)"
+        run: |
+          set -uo pipefail
+          UDID=${{ steps.sim.outputs.udid }}
+          ditto -x -k rt/kbuild-ios-template-simulator.zip sim
+          APP=sim/kbuild.app
+          shasum -a 256 "$APP/kbuild" | tee logs/exe_A.txt
+          codesign --force --sign - --timestamp=none "$APP" 2>&1 | tee logs/adhoc_sign_A.log   # firma ad-hoc solo para el simulador
+          BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist"); echo "$BID" > logs/bundle_id.txt
+          xcrun simctl install "$UDID" "$APP"
+          ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BID" > logs/f2_console.log 2>&1 & )
+          for i in $(seq 1 120); do grep -qE "KBUILD_IOS_(OK|FAILED) A" logs/f2_console.log && break; sleep 2; done
+          sleep 2
+          xcrun simctl io "$UDID" screenshot out/f2_simulator_A.png || true
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BID" data || true)
+          cp "$DATA"/Documents/* out/ 2>/dev/null || true
+          xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "kbuild"' > logs/f2_system_log.txt 2>&1 || true
+          cat logs/f2_console.log
+          grep -q "KBUILD_IOS_OK A" logs/f2_console.log
+      - name: "F3 · inventario de módulos"
+        if: always()
+        run: |
+          python3 - <<'EOF' | tee logs/f3_modules.txt
+          import json, glob
+          for f in glob.glob("out/kbuild_report.json"):
+              r = json.load(open(f))
+              print("checks:"); [print(" ", "OK " if c["ok"] else "FAIL", c["name"], c["detail"][:120]) for c in r["checks"]]
+              print("módulos:"); [print(" ", "OK " if v["ok"] else "NO ", k, v.get("version") or v.get("error","")) for k, v in sorted(r["modules"].items())]
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: f2-f3-evidence, path: "logs/\nout/" }
+
+  # ------------------------------------------------------------------------------- F4 (Linux)
+  inject:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: f1-runtime, path: rt }
+      - name: "F4 · meter el proyecto B en la plantilla (sin macOS, sin compilar)"
+        run: |
+          set -euo pipefail
+          mkdir -p out logs
+          uname -a | tee logs/f4_host.txt
+          python3 scripts/inject.py rt/kbuild-ios-template-simulator.zip projects/b_kivy out/kbuild-B-simulator.zip out/f4_inject_sim.json | tee logs/f4_inject_sim.log
+          python3 scripts/inject.py rt/kbuild-ios-template-device-unsigned.zip projects/b_kivy out/kbuild-B-device-unsigned.zip out/f4_inject_device.json | tee logs/f4_inject_device.log
+      - uses: actions/upload-artifact@v4
+        with: { name: f4-injected, path: "logs/\nout/" }
+
+  test-b:
+    needs: [build, inject]
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: f1-runtime, path: rt }
+      - uses: actions/download-artifact@v4
+        with: { name: f4-injected, path: inj }
+      - name: "F4 · ¿mismo ejecutable? (sin firma, byte a byte)"
+        run: |
+          set -euo pipefail
+          mkdir -p logs out
+          ditto -x -k rt/kbuild-ios-template-simulator.zip a
+          ditto -x -k inj/out/kbuild-B-simulator.zip b
+          cp a/kbuild.app/kbuild /tmp/exeA; cp b/kbuild.app/kbuild /tmp/exeB
+          codesign --force --sign - --timestamp=none b/kbuild.app 2>&1 | tee logs/adhoc_sign_B.log
+          cp b/kbuild.app/kbuild /tmp/exeB_signed
+          for f in /tmp/exeA /tmp/exeB /tmp/exeB_signed; do cp "$f" "$f.nosig"; codesign --remove-signature "$f.nosig" 2>/dev/null || true; done
+          {
+            echo "## sha256 tal cual"; shasum -a 256 /tmp/exeA /tmp/exeB /tmp/exeB_signed
+            echo "## sha256 sin firma (código idéntico = mismo ejecutable)"; shasum -a 256 /tmp/exeA.nosig /tmp/exeB.nosig /tmp/exeB_signed.nosig
+            echo "## YourApp/app de B"; find b/kbuild.app/YourApp/app -type f | sort
+          } | tee logs/f4_same_executable.txt
+          A=$(shasum -a 256 /tmp/exeA.nosig | cut -d' ' -f1); B=$(shasum -a 256 /tmp/exeB_signed.nosig | cut -d' ' -f1)
+          [ "$A" = "$B" ] && echo "MISMO_EJECUTABLE=SI" | tee -a logs/f4_same_executable.txt
+          [ "$A" = "$B" ]
+      - name: "F4 · ejecutar proyecto B en el simulador"
+        run: |
+          set -uo pipefail
+          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
+          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPhone')]; print(d[-1]['identifier'])")
+          UDID=$(xcrun simctl create kbuild-b "$DT" "$RT"); xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" b/kbuild.app/Info.plist)
+          xcrun simctl install "$UDID" b/kbuild.app
+          ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BID" > logs/f4_console.log 2>&1 & )
+          for i in $(seq 1 90); do grep -qE "KBUILD_IOS_(OK|FAILED) B" logs/f4_console.log && break; sleep 2; done
+          sleep 2
+          xcrun simctl io "$UDID" screenshot out/f4_simulator_B.png || true
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BID" data || true)
+          cp "$DATA"/Documents/* out/ 2>/dev/null || true
+          xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "kbuild"' > logs/f4_system_log.txt 2>&1 || true
+          cat logs/f4_console.log
+          grep -q "KBUILD_IOS_OK B" logs/f4_console.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: f4-evidence, path: "logs/\nout/" }

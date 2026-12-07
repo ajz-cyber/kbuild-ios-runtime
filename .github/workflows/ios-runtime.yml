@@ -59,11 +59,11 @@ jobs:
           python -m pip install "kivy-ios==${KIVY_IOS_VERSION}" cookiecutter "cython==3.0.11" 2>&1 | tee logs/pip_host.log
           { echo "## kivy-ios"; python -m pip show kivy-ios; echo "## cython"; cython --version; } 2>&1 | tee -a out/versions.txt
 
-      - name: "F1 · toolchain build (python3 kivy pillow materialyoucolor pyobjus)"
+      - name: "F1 · toolchain build (python3 kivy pillow pyobjus)"
         working-directory: work
         run: |
           set -o pipefail
-          toolchain build python3 kivy pillow materialyoucolor pyobjus 2>&1 | tee ../logs/toolchain_build.log
+          toolchain build python3 kivy pillow pyobjus 2>&1 | tee ../logs/toolchain_build.log
 
       - name: "F1 · librerías Python puras (KivyMD y dependencias)"
         working-directory: work
@@ -74,11 +74,18 @@ jobs:
             "kivymd @ git+https://github.com/kivymd/KivyMD.git@${KIVYMD_REF}" \
             materialshapes==0.3 asynckivy==0.6.4 asyncgui==0.6.3 \
             requests==2.34.2 certifi==2026.11.20 urllib3==2.8.0 idna==3.21 chardet==7.7.0 plyer==2.1.0 2>&1 | tee ../logs/toolchain_pip.log
+          # La receta de kivy-ios trae materialyoucolor 2.0.9; KivyMD 19995ff exige >=3.0.3 (color_spec).
+          # 3.1.0 en modo Python puro: solo se pierde el cuantizador C++ (color desde fondo de pantalla).
+          MYCP_PURE_PYTHON=1 toolchain pip install --no-deps --no-binary :all: materialyoucolor==3.1.0 2>&1 | tee -a ../logs/toolchain_pip.log
           SITE=$(find dist -type d -name site-packages | head -1)
           echo "site-packages: $SITE" | tee ../logs/site_packages.txt
           ls -1 "$SITE" | tee -a ../logs/site_packages.txt
           echo "## binarios nativos dentro de site-packages (deben venir de recetas)" | tee -a ../logs/site_packages.txt
           find "$SITE" \( -name "*.so" -o -name "*.dylib" \) | tee -a ../logs/site_packages.txt
+          echo "## materialyoucolor instalado" | tee -a ../logs/site_packages.txt
+          grep -h "__version__" "$SITE/materialyoucolor/__init__.py" | tee -a ../logs/site_packages.txt
+          test -f "$SITE/materialyoucolor/dynamiccolor/color_spec.py"
+          grep -q '"3.1.0"' "$SITE/materialyoucolor/__init__.py"
 
       - name: "F1 · proyecto Xcode (plantilla con lanzador + proyecto A)"
         working-directory: work

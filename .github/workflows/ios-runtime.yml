@@ -76,7 +76,12 @@ jobs:
             requests==2.34.2 certifi==2026.11.20 urllib3==2.8.0 idna==3.21 chardet==7.7.0 plyer==2.1.0 2>&1 | tee ../logs/toolchain_pip.log
           # La receta de kivy-ios trae materialyoucolor 2.0.9; KivyMD 19995ff exige >=3.0.3 (color_spec).
           # 3.1.0 en modo Python puro: solo se pierde el cuantizador C++ (color desde fondo de pantalla).
-          MYCP_PURE_PYTHON=1 toolchain pip install --no-deps --no-binary :all: materialyoucolor==3.1.0 2>&1 | tee -a ../logs/toolchain_pip.log
+          # toolchain pip no pasa variables de entorno: se construye antes una rueda pura (py3-none-any)
+          # desde el código fuente de PyPI con MYCP_PURE_PYTHON=1 y se instala esa rueda.
+          MYCP_PURE_PYTHON=1 python -m pip wheel --no-deps --no-binary materialyoucolor materialyoucolor==3.1.0 -w ../wheels 2>&1 | tee -a ../logs/toolchain_pip.log
+          ls ../wheels | tee -a ../logs/toolchain_pip.log
+          test -f ../wheels/materialyoucolor-3.1.0-py3-none-any.whl
+          toolchain pip install --no-deps ../wheels/materialyoucolor-3.1.0-py3-none-any.whl 2>&1 | tee -a ../logs/toolchain_pip.log
           SITE=$(find dist -type d -name site-packages | head -1)
           echo "site-packages: $SITE" | tee ../logs/site_packages.txt
           ls -1 "$SITE" | tee -a ../logs/site_packages.txt

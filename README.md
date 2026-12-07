@@ -25,3 +25,5 @@ kivy-ios (licencias en `LICENSES.zip`) y el registro de versiones y SHA-256 (`ma
 ## Pendiente (no garantizado)
 
 - F5: firmar fuera de macOS. F6: instalar en un iPhone real.
+
+Librerías compatibles y las que necesitan receta nativa: `docs/LIBRERIAS.md`.

@@ -18,8 +18,9 @@ OUT_DIR = os.path.expanduser("~/Documents")
 
 
 def check(name, ok, detail=""):
-    REPORT["checks"].append({"name": name, "ok": bool(ok), "detail": str(detail)[:400]})
-    print("KBUILD_IOS_CHECK %s %s %s" % ("OK" if ok else "FAIL", name, str(detail)[:200]))
+    d = str(detail)
+    REPORT["checks"].append({"name": name, "ok": bool(ok), "detail": d[:400] if ok else d[-4000:]})
+    print("KBUILD_IOS_CHECK %s %s %s" % ("OK" if ok else "FAIL", name, d[:200] if ok else d[-4000:]))
     sys.stdout.flush()
 
 

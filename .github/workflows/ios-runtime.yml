@@ -222,6 +222,9 @@ jobs:
           ditto -x -k rt/kbuild-ios-template-simulator.zip sim
           APP=sim/kbuild.app
           shasum -a 256 "$APP/kbuild" | tee logs/exe_A.txt
+          # el proyecto A se toma del repo (igual que B): cambiar A no obliga a recompilar F1
+          rm -rf "$APP/YourApp/app" && cp -R projects/a_kivymd "$APP/YourApp/app"
+          find "$APP/YourApp/app" -type f | tee logs/app_A_files.txt
           codesign --force --sign - --timestamp=none "$APP" 2>&1 | tee logs/adhoc_sign_A.log   # firma ad-hoc solo para el simulador
           BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist"); echo "$BID" > logs/bundle_id.txt
           xcrun simctl install "$UDID" "$APP"

@@ -19,11 +19,20 @@ El inventario real, medido dentro del simulador, está en `f3_modules.txt` (arte
 | Kivy | la de kivy-ios 2025.5.17 | nativo | receta `kivy` (SDL2) |
 | Pillow | 8.2.0 | nativo | receta `pillow` |
 | pyobjus | de la receta | nativo | receta `pyobjus` (acceso a APIs de iOS desde Python) |
+| pixman 0.42.2 | — | nativo | receta propia de KBuild (`recipes/pixman`) |
+| cairo 1.16.0 (solo superficies de imagen) | — | nativo | receta propia de KBuild (`recipes/cairo`) |
+| pycairo 1.23.0 | — | nativo | receta propia de KBuild (`recipes/pycairo`) |
 | KivyMD | 2.0.1.dev0 (git 19995ff) | puro | `toolchain pip` |
 | materialyoucolor | 3.1.0 | puro (modo `MYCP_PURE_PYTHON`) | `toolchain pip` |
 | materialshapes 0.3, asynckivy 0.6.4, asyncgui 0.6.3 | — | puro | `toolchain pip` |
 | requests 2.34.2, urllib3 2.8.0, idna 3.21, certifi 2026.11.20, chardet 7.7.0 | — | puro | `toolchain pip` |
 | plyer | 2.1.0 | puro | `toolchain pip` (las funciones que tenga para iOS) |
+
+Sobre cairo: KivyMD 19995ff importa `materialshapes`, que dibuja las formas (FitImage,
+LoadingIndicator, el efecto al pulsar) con pycairo. kivy-ios no tiene receta de cairo, así que
+KBuild trae tres recetas propias. Solo se compila el motor de imagen de cairo (sin Quartz,
+FreeType, PNG, PDF, PS ni SVG), que es lo que usa materialshapes. En Android KBuild usa las
+recetas de p4a para lo mismo.
 
 Sobre materialyoucolor: la receta de kivy-ios trae la 2.0.9, pero KivyMD 19995ff necesita la
 3.0.3 o superior (`dynamiccolor.color_spec`). Se usa la 3.1.0 sin su extensión C++, así que

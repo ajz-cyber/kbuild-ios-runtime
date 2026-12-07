@@ -25,7 +25,7 @@ def check(name, ok, detail=""):
 
 
 def inventory():
-    mods = ["kivy", "kivymd", "PIL", "PIL.Image", "materialyoucolor", "materialshapes", "asynckivy",
+    mods = ["kivy", "kivymd", "PIL", "PIL.Image", "cairo", "materialyoucolor", "materialshapes", "asynckivy",
             "asyncgui", "requests", "certifi", "urllib3", "idna", "chardet", "ssl", "sqlite3",
             "ctypes", "json", "zlib", "bz2", "lzma", "hashlib", "decimal", "asyncio", "pyobjus", "plyer",
             "numpy", "websockets", "jnius", "android"]
@@ -131,6 +131,16 @@ class PruebaA(MDApp):
             sb = MDSnackbar(MDSnackbarText(text="Snackbar OK"), y=24, pos_hint={"center_x": .5}, size_hint_x=.8)
             sb.open()
             check("snackbar", True, "abierto")
+            # KivyMD dibuja formas (FitImage, LoadingIndicator) con materialshapes -> pycairo -> cairo nativo
+            import cairo
+            from materialshapes.kivy_widget import MaterialShape
+            forma = MaterialShape(shape="heart", size=(120, 120), size_hint=(None, None), padding=0,
+                                  fill_color=[1, 0, 0, 1])
+            forma.update_texture()
+            px = forma.texture.pixels
+            centro = (60 * 120 + 60) * 4
+            check("cairo_forma", forma.texture is not None and px[centro + 3] > 0,
+                  "cairo %s, alfa centro=%d" % (cairo.cairo_version_string(), px[centro + 3]))
             antes = list(self.theme_cls.backgroundColor)
             self.theme_cls.theme_style = "Dark"
             Clock.schedule_once(lambda dt: self.paso3(antes), 0.8)

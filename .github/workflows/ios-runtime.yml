@@ -27,6 +27,8 @@ env:
   KIVY_IOS_VERSION: "2025.5.17"
   KIVYMD_REF: "19995ff"
   APP_NAME: "KBuild"
+  BASE_RECIPES: "python3 kivy pillow pyobjus"
+  KBUILD_RECIPES: "pixman cairo pycairo"
 
 jobs:
   # ------------------------------------------------------------------------------- F1
@@ -59,11 +61,53 @@ jobs:
           python -m pip install "kivy-ios==${KIVY_IOS_VERSION}" cookiecutter "cython==3.0.11" 2>&1 | tee logs/pip_host.log
           { echo "## kivy-ios"; python -m pip show kivy-ios; echo "## cython"; cython --version; } 2>&1 | tee -a out/versions.txt
 
-      - name: "F1 · toolchain build (python3 kivy pillow pyobjus)"
+      - name: "F1 · recetas propias de KBuild (pixman, cairo, pycairo)"
+        run: |
+          set -o pipefail
+          KIOS=$(python -c "import kivy_ios,os;print(os.path.dirname(kivy_ios.__file__))")
+          for r in recipes/*/; do cp -R "$r" "$KIOS/recipes/"; done
+          { echo "## recetas propias copiadas a $KIOS/recipes"; ls recipes; shasum -a 256 recipes/*/__init__.py; } 2>&1 | tee logs/custom_recipes.txt
+
+      # La base (Python, Kivy, SDL2, Pillow, pyobjus) tarda ~18 min y no cambia: se guarda en caché.
+      - name: "F1 · caché de la base compilada"
+        id: basecache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            work/dist
+            work/base-licenses
+          key: kios-${{ env.KIVY_IOS_VERSION }}-xcode16.4-${{ env.BASE_RECIPES }}-v1
+
+      - name: "F1 · toolchain build base (${{ env.BASE_RECIPES }})"
+        if: steps.basecache.outputs.cache-hit != 'true'
         working-directory: work
         run: |
           set -o pipefail
-          toolchain build python3 kivy pillow pyobjus 2>&1 | tee ../logs/toolchain_build.log
+          toolchain build $BASE_RECIPES 2>&1 | tee ../logs/toolchain_build.log
+          mkdir -p base-licenses
+          find build -maxdepth 5 \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -type f | while read f; do
+            rec=$(echo "$f" | cut -d/ -f2); cp "$f" "base-licenses/${rec}--$(basename "$f")" 2>/dev/null || true
+          done
+
+      - name: "F1 · guardar caché de la base"
+        if: steps.basecache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            work/dist
+            work/base-licenses
+          key: ${{ steps.basecache.outputs.cache-primary-key }}
+
+      - name: "F1 · toolchain build KBuild (${{ env.KBUILD_RECIPES }})"
+        working-directory: work
+        run: |
+          set -o pipefail
+          echo "base desde caché: ${{ steps.basecache.outputs.cache-hit }}" | tee ../logs/toolchain_build_kbuild.log
+          toolchain build $KBUILD_RECIPES 2>&1 | tee -a ../logs/toolchain_build_kbuild.log
+          ls -la dist/xcframework | tee -a ../logs/toolchain_build_kbuild.log
+          test -d dist/xcframework/libcairo.xcframework
+          test -d dist/xcframework/libpycairo.xcframework
+          ls dist/root/python3/lib/python3.11/site-packages/cairo | tee -a ../logs/toolchain_build_kbuild.log
 
       - name: "F1 · librerías Python puras (KivyMD y dependencias)"
         working-directory: work
@@ -158,6 +202,7 @@ jobs:
           find build -maxdepth 5 \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -type f | while read f; do
             rec=$(echo "$f" | cut -d/ -f2); cp "$f" "$OUT/LICENSES/${rec}--$(basename "$f")" 2>/dev/null || true
           done
+          cp base-licenses/* "$OUT/LICENSES/" 2>/dev/null || true
           SITE=dist/root/python3/lib/python3.11/site-packages  # el que se copia dentro de la app (no el de hostpython)
           find "$SITE" -path '*-info/*' \( -iname 'LICENSE*' -o -iname 'COPYING*' \) -type f | while read f; do
             pkg=$(basename "$(dirname "$f")"); cp "$f" "$OUT/LICENSES/${pkg}--$(basename "$f")" 2>/dev/null || true

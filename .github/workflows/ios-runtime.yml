@@ -13,9 +13,15 @@ name: kbuild-ios-runtime
 
 on:
   workflow_dispatch:
+    inputs:
+      runtime_run_id:
+        description: "Reusar la plantilla (F1) de esta ejecución en vez de recompilar"
+        required: false
+        default: ""
 
 permissions:
   contents: write
+  actions: read
 
 env:
   KIVY_IOS_VERSION: "2025.5.17"
@@ -25,6 +31,7 @@ env:
 jobs:
   # ------------------------------------------------------------------------------- F1
   build:
+    if: ${{ inputs.runtime_run_id == '' }}
     runs-on: macos-15
     timeout-minutes: 330
     steps:
@@ -112,7 +119,7 @@ jobs:
               du -sh "$app"
               echo "## Info.plist"; plutil -p "$app/Info.plist"
               echo "## arquitecturas"; lipo -archs "$app/kbuild"
-              echo "## plataforma (vtool)"; vtool -show-build "$app/kbuild"
+              echo "## plataforma (load commands)"; otool -l "$app/kbuild" | grep -A5 -E "LC_BUILD_VERSION|LC_VERSION_MIN_IPHONEOS" | grep -E "cmd|platform|minos|version|sdk"
               echo "## enlaces dinámicos (solo deben ser del sistema)"; otool -L "$app/kbuild"
               echo "## sha256 ejecutable"; shasum -a 256 "$app/kbuild"
               echo "## YourApp"; find "$app/YourApp" -maxdepth 2 | sort
@@ -171,19 +178,27 @@ jobs:
   # ------------------------------------------------------------------------------- F2 + F3
   test-a:
     needs: build
+    if: ${{ always() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: f1-runtime, path: rt }
+        with:
+          name: f1-runtime
+          path: rt
+          run-id: ${{ inputs.runtime_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Simulador
         id: sim
         run: |
           set -euo pipefail
           mkdir -p logs out
-          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
-          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPhone')]; print(d[-1]['identifier'])")
+          read RT DT < <(xcrun simctl list runtimes -j | python3 -c "
+          import json,sys
+          r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']][-1]
+          d=[t for t in r['supportedDeviceTypes'] if t['name'].startswith('iPhone') and 'Pro' in t['name']] or [t for t in r['supportedDeviceTypes'] if t['name'].startswith('iPhone')]
+          print(r['identifier'], d[-1]['identifier'])")
           UDID=$(xcrun simctl create kbuild-a "$DT" "$RT")
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
@@ -224,11 +239,16 @@ jobs:
   # ------------------------------------------------------------------------------- F4 (Linux)
   inject:
     needs: build
+    if: ${{ always() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: f1-runtime, path: rt }
+        with:
+          name: f1-runtime
+          path: rt
+          run-id: ${{ inputs.runtime_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: "F4 · meter el proyecto B en la plantilla (sin macOS, sin compilar)"
         run: |
           set -euo pipefail
@@ -241,12 +261,17 @@ jobs:
 
   test-b:
     needs: [build, inject]
+    if: ${{ always() && needs.inject.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: f1-runtime, path: rt }
+        with:
+          name: f1-runtime
+          path: rt
+          run-id: ${{ inputs.runtime_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with: { name: f4-injected, path: inj }
       - name: "F4 · ¿mismo ejecutable? (sin firma, byte a byte)"
@@ -256,22 +281,37 @@ jobs:
           ditto -x -k rt/kbuild-ios-template-simulator.zip a
           ditto -x -k inj/out/kbuild-B-simulator.zip b
           cp a/kbuild.app/kbuild /tmp/exeA; cp b/kbuild.app/kbuild /tmp/exeB
+          # los dos .app se firman ad-hoc igual (solo para el simulador); A y B solo difieren en YourApp/app
+          codesign --force --sign - --timestamp=none a/kbuild.app 2>&1 | tee logs/adhoc_sign_A.log
           codesign --force --sign - --timestamp=none b/kbuild.app 2>&1 | tee logs/adhoc_sign_B.log
-          cp b/kbuild.app/kbuild /tmp/exeB_signed
-          for f in /tmp/exeA /tmp/exeB /tmp/exeB_signed; do cp "$f" "$f.nosig"; codesign --remove-signature "$f.nosig" 2>/dev/null || true; done
+          cp a/kbuild.app/kbuild /tmp/exeA_signed; cp b/kbuild.app/kbuild /tmp/exeB_signed
+          for f in /tmp/exeA_signed /tmp/exeB_signed; do cp "$f" "$f.nosig"; codesign --remove-signature "$f.nosig"; done
           {
-            echo "## sha256 tal cual"; shasum -a 256 /tmp/exeA /tmp/exeB /tmp/exeB_signed
-            echo "## sha256 sin firma (código idéntico = mismo ejecutable)"; shasum -a 256 /tmp/exeA.nosig /tmp/exeB.nosig /tmp/exeB_signed.nosig
+            echo "## 1) ejecutable de la plantilla vs ejecutable después de meter B en Linux (sin firmar, tal cual)"
+            shasum -a 256 /tmp/exeA /tmp/exeB
+            echo "## 2) firmados ad-hoc (difieren solo en la firma, que incluye el hash de los recursos)"
+            shasum -a 256 /tmp/exeA_signed /tmp/exeB_signed
+            echo "## 3) firmados y luego SIN firma (código idéntico = mismo ejecutable)"
+            shasum -a 256 /tmp/exeA_signed.nosig /tmp/exeB_signed.nosig
+            echo "## CDHash y recursos sellados"
+            codesign -dvvv a/kbuild.app 2>&1 | grep -E "CDHash=|Sealed Resources|Identifier"
+            codesign -dvvv b/kbuild.app 2>&1 | grep -E "CDHash=|Sealed Resources|Identifier"
+            echo "## YourApp/app de A"; find a/kbuild.app/YourApp/app -type f | sort
             echo "## YourApp/app de B"; find b/kbuild.app/YourApp/app -type f | sort
           } | tee logs/f4_same_executable.txt
-          A=$(shasum -a 256 /tmp/exeA.nosig | cut -d' ' -f1); B=$(shasum -a 256 /tmp/exeB_signed.nosig | cut -d' ' -f1)
+          R1A=$(shasum -a 256 /tmp/exeA | cut -d' ' -f1); R1B=$(shasum -a 256 /tmp/exeB | cut -d' ' -f1)
+          A=$(shasum -a 256 /tmp/exeA_signed.nosig | cut -d' ' -f1); B=$(shasum -a 256 /tmp/exeB_signed.nosig | cut -d' ' -f1)
+          [ "$R1A" = "$R1B" ] || { echo "el ejecutable cambió al meter B"; exit 1; }
           [ "$A" = "$B" ] && echo "MISMO_EJECUTABLE=SI" | tee -a logs/f4_same_executable.txt
           [ "$A" = "$B" ]
       - name: "F4 · ejecutar proyecto B en el simulador"
         run: |
           set -uo pipefail
-          RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(r[-1]['identifier'])")
-          DT=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPhone')]; print(d[-1]['identifier'])")
+          read RT DT < <(xcrun simctl list runtimes -j | python3 -c "
+          import json,sys
+          r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']][-1]
+          d=[t for t in r['supportedDeviceTypes'] if t['name'].startswith('iPhone') and 'Pro' in t['name']] or [t for t in r['supportedDeviceTypes'] if t['name'].startswith('iPhone')]
+          print(r['identifier'], d[-1]['identifier'])")
           UDID=$(xcrun simctl create kbuild-b "$DT" "$RT"); xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" b/kbuild.app/Info.plist)
           xcrun simctl install "$UDID" b/kbuild.app

@@ -1,0 +1,17 @@
+{
+  "destino": "SIMULATOR",
+  "verificado": true,
+  "estado": "Verificado: arranca en el simulador (pruebas F2–F4).",
+  "app": "Proyecto B",
+  "bundle_id": "com.antony.proyecto-b",
+  "version": "2.0",
+  "plantilla_sha256": "6fe1a8bc3f9e92d589bc5d82136eb63aae7934c6dcf30cc020b456251ac883bf",
+  "plantilla_conocida": "ios-runtime-1 · simulador (ejecución 47755232791)",
+  "ejecutable_sha256": "c52ad6930eb6e45657e94aa465138d8103b4a3dbdb3c0dc087e775f53b1bb3f8",
+  "ejecutable_igual_a_plantilla": true,
+  "archivos_proyecto": 7,
+  "archivos_librerias": 0,
+  "paquete": "ProyectoB-ios-simulador.zip",
+  "paquete_sha256": "b47b86ef12030b33453353ee33a3ae0b457b1fefbed0710dfe07abfdce9e35a7",
+  "avisos": []
+}

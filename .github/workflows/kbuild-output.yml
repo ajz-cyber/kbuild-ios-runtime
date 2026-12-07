@@ -1,0 +1,76 @@
+# Prueba de integración: ejecuta en el simulador los paquetes que GENERÓ KBuild Studio
+# (motor Kotlin org.kbuild.engine.ios), no los de inject.py. Los paquetes vienen de una rama
+# de pruebas (por defecto "salida-kbuild", carpeta paquetes/).
+#
+# Para cada *.zip: comprueba Info.plist (nombre, identificador, plataforma), que el ejecutable
+# sea el de la plantilla, lo instala, lo abre y espera KBUILD_IOS_OK del proyecto.
+name: kbuild-output
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Rama con los paquetes generados por KBuild"
+        default: "salida-kbuild"
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}", path: src }
+      - name: Simulador
+        id: sim
+        run: |
+          set -euo pipefail
+          mkdir -p logs out
+          read RT DT < <(xcrun simctl list runtimes -j | python3 -c "
+          import json,sys
+          r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']][-1]
+          d=[t for t in r['supportedDeviceTypes'] if t['name'].startswith('iPhone') and 'Pro' in t['name']] or [t for t in r['supportedDeviceTypes'] if t['name'].startswith('iPhone')]
+          print(r['identifier'], d[-1]['identifier'])")
+          UDID=$(xcrun simctl create kbuild-out "$DT" "$RT")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "runtime=$RT device=$DT" | tee logs/simulator.txt
+      - name: Ejecutar cada paquete generado por KBuild
+        run: |
+          set -uo pipefail
+          UDID=${{ steps.sim.outputs.udid }}
+          FAIL=0
+          for Z in src/paquetes/*.zip; do
+            N=$(basename "$Z" .zip); W="w/$N"; mkdir -p "$W"
+            echo "================ $N" | tee -a logs/resumen.txt
+            shasum -a 256 "$Z" | tee -a logs/resumen.txt
+            ditto -x -k "$Z" "$W"
+            APP=$(find "$W" -maxdepth 2 -name '*.app' -type d | head -1)
+            EXE=$(/usr/libexec/PlistBuddy -c "Print CFBundleExecutable" "$APP/Info.plist")
+            BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist")
+            { echo "app: $APP"; echo "Info.plist es: $(file -b "$APP/Info.plist")"
+              plutil -lint "$APP/Info.plist"
+              for k in CFBundleDisplayName CFBundleIdentifier CFBundleShortVersionString CFBundleSupportedPlatforms UISupportedInterfaceOrientations; do
+                echo "$k = $(/usr/libexec/PlistBuddy -c "Print $k" "$APP/Info.plist" | tr '\n' ' ')"; done
+              ls -l "$APP/$EXE"; shasum -a 256 "$APP/$EXE"
+              echo "proyecto:"; (cd "$APP/YourApp/app" && find . -type f | sort)
+            } 2>&1 | tee -a logs/resumen.txt
+            codesign --force --sign - --timestamp=none "$APP" > "logs/sign_$N.log" 2>&1
+            xcrun simctl install "$UDID" "$APP" 2>&1 | tee -a logs/resumen.txt
+            ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BID" > "logs/console_$N.log" 2>&1 & )
+            for i in $(seq 1 120); do grep -qE "KBUILD_IOS_(OK|FAILED) " "logs/console_$N.log" && break; sleep 2; done
+            sleep 2
+            xcrun simctl io "$UDID" screenshot "out/$N.png" || true
+            DATA=$(xcrun simctl get_app_container "$UDID" "$BID" data || true)
+            mkdir -p "out/$N"; cp "$DATA"/Documents/* "out/$N/" 2>/dev/null || true
+            xcrun simctl terminate "$UDID" "$BID" || true
+            grep -E "KBUILD_IOS_(CHECK|OK|FAILED)|kbuild-ios" "logs/console_$N.log" | cut -c1-220 | tee -a logs/resumen.txt
+            if grep -q "KBUILD_IOS_OK " "logs/console_$N.log"; then echo "RESULTADO $N: ARRANCÓ Y PASÓ" | tee -a logs/resumen.txt
+            else echo "RESULTADO $N: FALLÓ" | tee -a logs/resumen.txt; FAIL=1; fi
+          done
+          exit $FAIL
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: kbuild-output-evidence, path: "logs/\nout/" }

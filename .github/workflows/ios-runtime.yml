@@ -66,7 +66,7 @@ jobs:
           toolchain pip install --no-deps --no-binary :all: \
             "kivymd @ git+https://github.com/kivymd/KivyMD.git@${KIVYMD_REF}" \
             materialshapes==0.3 asynckivy==0.6.4 asyncgui==0.6.3 \
-            requests certifi urllib3 idna charset_normalizer plyer 2>&1 | tee ../logs/toolchain_pip.log
+            requests==2.34.2 certifi==2026.11.20 urllib3==2.8.0 idna==3.21 chardet==7.7.0 plyer==2.1.0 2>&1 | tee ../logs/toolchain_pip.log
           SITE=$(find dist -type d -name site-packages | head -1)
           echo "site-packages: $SITE" | tee ../logs/site_packages.txt
           ls -1 "$SITE" | tee -a ../logs/site_packages.txt
@@ -284,6 +284,21 @@ jobs:
           xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "kbuild"' > logs/f4_system_log.txt 2>&1 || true
           cat logs/f4_console.log
           grep -q "KBUILD_IOS_OK B" logs/f4_console.log
+      - name: "F4 · verificar que arrancó B (reporte desde el contenedor de la app)"
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF' | tee logs/f4_verdict.txt
+          import json, hashlib, os
+          r = json.load(open("out/kbuild_report_B.json"))          # lo escribe la app B dentro del simulador
+          assert r["proyecto"] == "B-kivy", r["proyecto"]
+          for c in r["checks"]:
+              print("OK  " if c["ok"] else "FAIL", c["name"], c["detail"][:120])
+          assert r["all_ok"], "B no pasó todos los controles"
+          shot = "out/f4_simulator_B.png"
+          assert os.path.getsize(shot) > 10000, "captura vacía"
+          print("captura B sha256:", hashlib.sha256(open(shot, "rb").read()).hexdigest())
+          print("VEREDICTO F4: el proyecto B ARRANCÓ en el simulador con el mismo ejecutable")
+          EOF
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: f4-evidence, path: "logs/\nout/" }

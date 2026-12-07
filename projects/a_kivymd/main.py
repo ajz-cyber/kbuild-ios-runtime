@@ -25,7 +25,7 @@ def check(name, ok, detail=""):
 
 def inventory():
     mods = ["kivy", "kivymd", "PIL", "PIL.Image", "materialyoucolor", "materialshapes", "asynckivy",
-            "asyncgui", "requests", "certifi", "urllib3", "idna", "charset_normalizer", "ssl", "sqlite3",
+            "asyncgui", "requests", "certifi", "urllib3", "idna", "chardet", "ssl", "sqlite3",
             "ctypes", "json", "zlib", "bz2", "lzma", "hashlib", "decimal", "asyncio", "pyobjus", "plyer",
             "numpy", "websockets", "jnius", "android"]
     for m in mods:

@@ -82,7 +82,7 @@ jobs:
           ls ../wheels | tee -a ../logs/toolchain_pip.log
           test -f ../wheels/materialyoucolor-3.1.0-py3-none-any.whl
           toolchain pip install --no-deps ../wheels/materialyoucolor-3.1.0-py3-none-any.whl 2>&1 | tee -a ../logs/toolchain_pip.log
-          SITE=$(find dist -type d -name site-packages | head -1)
+          SITE=dist/root/python3/lib/python3.11/site-packages  # el que se copia dentro de la app (no el de hostpython)
           echo "site-packages: $SITE" | tee ../logs/site_packages.txt
           ls -1 "$SITE" | tee -a ../logs/site_packages.txt
           echo "## binarios nativos dentro de site-packages (deben venir de recetas)" | tee -a ../logs/site_packages.txt
@@ -158,7 +158,7 @@ jobs:
           find build -maxdepth 5 \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -type f | while read f; do
             rec=$(echo "$f" | cut -d/ -f2); cp "$f" "$OUT/LICENSES/${rec}--$(basename "$f")" 2>/dev/null || true
           done
-          SITE=$(find dist -type d -name site-packages | head -1)
+          SITE=dist/root/python3/lib/python3.11/site-packages  # el que se copia dentro de la app (no el de hostpython)
           find "$SITE" -path '*-info/*' \( -iname 'LICENSE*' -o -iname 'COPYING*' \) -type f | while read f; do
             pkg=$(basename "$(dirname "$f")"); cp "$f" "$OUT/LICENSES/${pkg}--$(basename "$f")" 2>/dev/null || true
           done

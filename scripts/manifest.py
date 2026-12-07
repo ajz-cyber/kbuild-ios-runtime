@@ -35,11 +35,10 @@ def main(build, arts, versions_txt, out):
             m["recipes_built"] = sorted(k for k in data if k.endswith(".build_all") or k.endswith(".install"))
         except Exception:  # noqa: BLE001
             pass
-    site = None
-    for dp, dirs, _f in os.walk(os.path.join(build, "dist")):
-        if dp.endswith("site-packages"):
-            site = dp
-            break
+    # site-packages que va DENTRO de la app (dist/root/python3), no el de hostpython3
+    site = os.path.join(build, "dist", "root", "python3", "lib", "python3.11", "site-packages")
+    if not os.path.isdir(site):
+        site = None
     pkgs = {}
     if site:
         for d in os.listdir(site):

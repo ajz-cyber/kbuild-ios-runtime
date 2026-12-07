@@ -47,9 +47,13 @@ nativos), `pyyaml` en modo puro, `beautifulsoup4`, `python-dateutil`, `pytz`, `s
 Hay que comprobar cada una con el inventario y que **no** traiga `.so` ni extensiones
 opcionales que se activen solas.
 
-Del propio Python faltan los módulos que kivy-ios no compila (por ejemplo `tkinter`, y
-`curses` si no aparece en `f3_modules.txt`). `sqlite3`, `ssl`, `json`, `zlib`, `ctypes`
-dependen de lo que confirme el inventario.
+Medido en el simulador (ejecución 47755232791, `f3_modules.txt`):
+
+- **Sí importan:** `ssl`, `sqlite3`, `ctypes`, `hashlib`, `zlib`, `bz2`, `json`, `decimal`,
+  `asyncio`, más todo lo de la tabla de arriba (incluido `cairo`).
+- **No están:** `lzma` (kivy-ios no compila `_lzma`), `tkinter`, `numpy` (hay receta, no va
+  en esta plantilla), `websockets` (es puro: basta copiarlo junto al proyecto), y
+  `android`/`jnius`, que son solo de Android. En iOS el equivalente es `pyobjus`.
 
 ## Necesitan receta nativa (otra plantilla)
 

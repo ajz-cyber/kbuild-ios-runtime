@@ -65,7 +65,10 @@ jobs:
         run: |
           set -o pipefail
           KIOS=$(python -c "import kivy_ios,os;print(os.path.dirname(kivy_ios.__file__))")
-          for r in recipes/*/; do cp -R "$r" "$KIOS/recipes/"; done
+          # sin barra final: en macOS "cp -R dir/ x" copia el CONTENIDO, no la carpeta
+          for r in pixman cairo pycairo; do rm -rf "$KIOS/recipes/$r"; cp -R "recipes/$r" "$KIOS/recipes/$r"; done
+          ls -d "$KIOS"/recipes/pixman "$KIOS"/recipes/cairo "$KIOS"/recipes/pycairo
+          python -c "import kivy_ios.recipes.pixman, kivy_ios.recipes.cairo, kivy_ios.recipes.pycairo; print('recetas importables')"
           { echo "## recetas propias copiadas a $KIOS/recipes"; ls recipes; shasum -a 256 recipes/*/__init__.py; } 2>&1 | tee logs/custom_recipes.txt
 
       # La base (Python, Kivy, SDL2, Pillow, pyobjus) tarda ~18 min y no cambia: se guarda en caché.
